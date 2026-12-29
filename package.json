@@ -1,6 +1,6 @@
 {
   "name": "dsh-pause-report",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Pause a long-running session from a compact composer icon after its current step, ask the same session to report progress, then continue with optional new instructions; the icon becomes a continue control while paused and the composer dock stays clear.",
   "type": "module",
@@ -21,7 +21,7 @@
     "README.md"
   ],
   "engines": {
-    "dsh": "^0.4.0-rc.1",
+    "dsh": "^0.4.0-rc.2",
     "node": ">=22"
   },
   "dsh": {
