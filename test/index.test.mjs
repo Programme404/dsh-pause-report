@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
+import test from 'node:test'
+
+import { apply, inject } from '../index.js'
+
+function deferred() {
+  let resolve
+  const promise = new Promise((res) => { resolve = res })
+  return { promise, resolve }
+}
+
+function makeAgent() {
+  const idle = deferred()
+  return {
+    id: 'session-route',
+    status: 'running',
+    session: { id: 'session-route', header: {} },
+    cancelCalls: [],
+    cancel(cause, options) {
+      this.cancelCalls.push({ cause, options })
+    },
+    whenIdle() {
+      return this.status === 'idle' ? Promise.resolve() : idle.promise
+    },
+    finishTurn() {
+      if (this.status === 'idle') return
+      this.status = 'idle'
+      idle.resolve()
+    },
+  }
+}
+
+function makeHarness() {
+  const agent = makeAgent()
+  const prompts = []
+  let goal = {
+    id: 'goal-route',
+    revision: 1,
+    phase: 'active',
+    activation: 'armed',
+    roundsStarted: 0,
+    maxGoalRounds: 256,
+  }
+  const goals = {
+    get(current) { return current === agent ? goal : undefined },
+    pause(current, ref) {
+      assert.equal(current, agent)
+      assert.equal(ref.id, goal.id)
+      assert.equal(ref.revision, goal.revision)
+      goal = { ...goal, phase: 'paused', activation: 'disarmed', revision: goal.revision + 1 }
+      return goal
+    },
+    resume(current, ref) {
+      assert.equal(current, agent)
+      assert.equal(ref.id, goal.id)
+      assert.equal(ref.revision, goal.revision)
+      goal = { ...goal, phase: 'active', activation: 'armed', revision: goal.revision + 1 }
+      return goal
+    },
+  }
+  const routes = new Map()
+  const listeners = new Map()
+  const ctx = {
+    effect(setup) { return setup() },
+    agents: { get: (id) => (id === agent.id ? agent : undefined) },
+    goals,
+    sessionController: {
+      async prompt(request) {
+        prompts.push(request)
+        return { accepted: true }
+      },
+    },
+    webServer: {
+      register(route) {
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+    },
+    on(name, listener) {
+      if (!listeners.has(name)) listeners.set(name, [])
+      listeners.get(name).push(listener)
+      return () => {}
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx)
+  return {
+    agent,
+    ctx,
+    routes,
+    listeners,
+    prompts,
+    state: () => goal,
+    emit(name, ...args) {
+      for (const listener of listeners.get(name) ?? []) listener(...args)
+    },
+  }
+}
+
+async function callRoute(route, {
+  method = 'GET',
+  url,
+  body,
+  remoteAddress = '127.0.0.1',
+  host = '127.0.0.1:64406',
+  origin,
+  contentType = 'application/json',
+} = {}) {
+  const payload = body === undefined ? '' : JSON.stringify(body)
+  const req = Readable.from(payload === '' ? [] : [Buffer.from(payload)])
+  req.method = method
+  req.url = url
+  req.headers = { host, ...(body === undefined ? {} : { 'content-type': contentType }) }
+  if (origin !== undefined) req.headers.origin = origin
+  req.socket = { remoteAddress }
+  let status
+  let ended = false
+  let raw = ''
+  const res = {
+    get writableEnded() { return ended },
+    writeHead(nextStatus) { status = nextStatus },
+    end(chunk) { raw = String(chunk ?? ''); ended = true },
+  }
+  await route.handler(req, res)
+  return { status, body: JSON.parse(raw) }
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test('installs the expected Host dependencies and routes', () => {
+  assert.deepEqual(inject, ['agents', 'goals', 'sessionController', 'webServer'])
+  const host = makeHarness()
+  assert.deepEqual([...host.routes.keys()].sort(), [
+    '/api/pause-report/continue',
+    '/api/pause-report/pause',
+    '/api/pause-report/state',
+  ])
+  for (const event of ['session/event', 'agent/status', 'agent/disposed', 'session/disposed']) {
+    assert.ok((host.listeners.get(event)?.length ?? 0) >= 1, `missing listener ${event}`)
+  }
+})
+
+test('serves the loopback state and performs pause/report/continue through the routes', async () => {
+  const host = makeHarness()
+  const stateRoute = host.routes.get('/api/pause-report/state')
+  const pauseRoute = host.routes.get('/api/pause-report/pause')
+  const continueRoute = host.routes.get('/api/pause-report/continue')
+
+  let response = await callRoute(stateRoute, { url: '/api/pause-report/state?sessionId=session-route' })
+  assert.equal(response.status, 200)
+  assert.equal(response.body.supported, true)
+  assert.equal(response.body.canPause, true)
+  assert.equal(response.body.running, true)
+
+  response = await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route', mode: 'soft' },
+  })
+  assert.equal(response.status, 200)
+  assert.equal(response.body.pause.phase, 'waiting-boundary')
+  assert.equal(host.prompts.length, 0)
+
+  host.emit('session/event', host.agent.session, { type: 'step/end' })
+  await flush()
+  assert.equal(host.state().phase, 'paused')
+  assert.equal(host.agent.cancelCalls.length, 1)
+  host.agent.finishTurn()
+  await flush()
+  assert.equal(host.prompts.length, 1)
+  assert.equal(host.prompts[0].sessionId, 'session-route')
+  assert.equal(host.prompts[0].mode, 'queue')
+
+  host.emit('session/event', host.agent.session, {
+    type: 'user/message',
+    data: { source: { kind: 'user', rpcId: host.prompts[0].requestId } },
+  })
+  host.emit('session/event', host.agent.session, {
+    type: 'turn/end',
+    data: { reason: { kind: 'completed' } },
+  })
+
+  response = await callRoute(stateRoute, { url: '/api/pause-report/state?sessionId=session-route' })
+  assert.equal(response.body.pause.phase, 'paused')
+  assert.equal(response.body.canContinue, true)
+
+  response = await callRoute(continueRoute, {
+    method: 'POST',
+    url: '/api/pause-report/continue',
+    body: { sessionId: 'session-route', instruction: '补一条测试再继续' },
+  })
+  assert.equal(response.status, 200)
+  assert.equal(host.prompts.length, 2)
+  assert.match(host.prompts[1].content[0].text, /补一条测试再继续/)
+  assert.equal(host.state().phase, 'active')
+  assert.equal(response.body.pause, null)
+})
+
+test('rejects non-loopback, cross-site, wrong-method and malformed action requests', async () => {
+  const host = makeHarness()
+  const stateRoute = host.routes.get('/api/pause-report/state')
+  const pauseRoute = host.routes.get('/api/pause-report/pause')
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    remoteAddress: '192.168.1.4',
+  })).status, 403)
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    origin: 'https://evil.example',
+  })).status, 403)
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    method: 'POST',
+  })).status, 405)
+  assert.equal((await callRoute(stateRoute, { url: '/api/pause-report/state?sessionId=' })).status, 400)
+  assert.equal((await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route', mode: 'hard' },
+    contentType: 'text/plain',
+  })).status, 415)
+  assert.equal((await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route', mode: 'wat' },
+  })).status, 400)
+})
+
+test('does not expose subagent sessions as pause targets', async () => {
+  const host = makeHarness()
+  host.agent.session.header.origin = 'subagent'
+  const stateRoute = host.routes.get('/api/pause-report/state')
+  const pauseRoute = host.routes.get('/api/pause-report/pause')
+  const state = await callRoute(stateRoute, { url: '/api/pause-report/state?sessionId=session-route' })
+  assert.equal(state.body.supported, false)
+  const pause = await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route', mode: 'hard' },
+  })
+  assert.equal(pause.status, 409)
+  assert.equal(pause.body.error, 'SUBAGENT_UNSUPPORTED')
+})

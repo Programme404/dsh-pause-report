@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Pause and report",
+    "description": "Pause a long-running task after its current step or immediately, ask the same session to report its progress, and continue with new instructions while preserving prior conversation, tool results, and reasoning records."
+  }
+}
