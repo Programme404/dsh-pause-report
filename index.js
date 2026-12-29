@@ -1,6 +1,6 @@
 import { PauseReportError, createPauseReportService } from './lib/service.js'
 
-export const inject = ['agents', 'goals', 'sessionController', 'webServer']
+export const inject = ['agents', 'goals', 'sessionController', 'tools', 'webServer']
 
 const ROUTE_PREFIX = '/api/pause-report'
 const MAX_SESSION_ID_CHARS = 256
@@ -224,6 +224,15 @@ export function apply(ctx, config = {}) {
   ctx.effect(
     () => ctx.on('session/disposed', (session) => service.onSessionDisposed(session)),
     'pause-report: session disposal',
+  )
+  ctx.effect(
+    () => ctx.tools.guard((execution) => {
+      if (service.blocksTools(execution.agent)) {
+        return '当前任务已暂停，正在生成绩效汇报。汇报轮不能调用工具；请直接输出当前成果汇报。'
+      }
+      return undefined
+    }),
+    'pause-report: report turn is tool-free',
   )
   ctx.effect(() => {
     const disposers = createRoutes(ctx, service)

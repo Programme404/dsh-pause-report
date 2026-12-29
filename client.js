@@ -19,9 +19,9 @@
       const NS = 'dsh-pause-report'
 
       const ZH = {
-        pauseSoft: '本步后暂停',
+        pauseSoft: '本步后暂停并汇报',
         pauseSoftTitle: '等当前步骤或工具返回后，要求模型汇报当前成果并暂停',
-        pauseHard: '立即暂停',
+        pauseHard: '立即暂停并汇报',
         pauseHardTitle: '立即中断当前步骤或工具，随后要求模型汇报当前成果并暂停',
         pauseAndReport: '暂停并汇报',
         pauseAndReportTitle: '暂停当前目标并请求当前成果汇报',
@@ -41,9 +41,9 @@
       }
 
       const EN = {
-        pauseSoft: 'Pause after step',
+        pauseSoft: 'Pause after step & report',
         pauseSoftTitle: 'Let the current step or tool finish, then request a progress report and pause',
-        pauseHard: 'Pause now',
+        pauseHard: 'Pause now & report',
         pauseHardTitle: 'Interrupt the current step or tool immediately, then request a progress report and pause',
         pauseAndReport: 'Pause and report',
         pauseAndReportTitle: 'Pause the current goal and request a progress report',

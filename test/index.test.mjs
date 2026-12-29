@@ -20,6 +20,10 @@ function makeAgent() {
     cancel(cause, options) {
       this.cancelCalls.push({ cause, options })
     },
+    followupCalls: [],
+    followup(message) {
+      this.followupCalls.push(message)
+    },
     whenIdle() {
       return this.status === 'idle' ? Promise.resolve() : idle.promise
     },
@@ -61,6 +65,7 @@ function makeHarness() {
   }
   const routes = new Map()
   const listeners = new Map()
+  const guards = []
   const ctx = {
     effect(setup) { return setup() },
     agents: { get: (id) => (id === agent.id ? agent : undefined) },
@@ -69,6 +74,12 @@ function makeHarness() {
       async prompt(request) {
         prompts.push(request)
         return { accepted: true }
+      },
+    },
+    tools: {
+      guard(guard) {
+        guards.push(guard)
+        return () => {}
       },
     },
     webServer: {
@@ -91,6 +102,7 @@ function makeHarness() {
     routes,
     listeners,
     prompts,
+    guards,
     state: () => goal,
     emit(name, ...args) {
       for (const listener of listeners.get(name) ?? []) listener(...args)
@@ -129,8 +141,9 @@ async function callRoute(route, {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 test('installs the expected Host dependencies and routes', () => {
-  assert.deepEqual(inject, ['agents', 'goals', 'sessionController', 'webServer'])
+  assert.deepEqual(inject, ['agents', 'goals', 'sessionController', 'tools', 'webServer'])
   const host = makeHarness()
+  assert.equal(host.guards.length, 1)
   assert.deepEqual([...host.routes.keys()].sort(), [
     '/api/pause-report/continue',
     '/api/pause-report/pause',
@@ -168,14 +181,16 @@ test('serves the loopback state and performs pause/report/continue through the r
   assert.equal(host.agent.cancelCalls.length, 1)
   host.agent.finishTurn()
   await flush()
-  assert.equal(host.prompts.length, 1)
-  assert.equal(host.prompts[0].sessionId, 'session-route')
-  assert.equal(host.prompts[0].mode, 'queue')
+  assert.equal(host.prompts.length, 0)
+  assert.equal(host.agent.followupCalls.length, 1)
+  const reportMessage = host.agent.followupCalls[0]
+  assert.equal(reportMessage.source.kind, 'pause-report')
 
   host.emit('session/event', host.agent.session, {
     type: 'user/message',
-    data: { source: { kind: 'user', rpcId: host.prompts[0].requestId } },
+    data: reportMessage,
   })
+  assert.match(host.guards[0]({ agent: host.agent }), /暂停/)
   host.emit('session/event', host.agent.session, {
     type: 'turn/end',
     data: { reason: { kind: 'completed' } },
@@ -191,10 +206,11 @@ test('serves the loopback state and performs pause/report/continue through the r
     body: { sessionId: 'session-route', instruction: '补一条测试再继续' },
   })
   assert.equal(response.status, 200)
-  assert.equal(host.prompts.length, 2)
-  assert.match(host.prompts[1].content[0].text, /补一条测试再继续/)
+  assert.equal(host.prompts.length, 1)
+  assert.match(host.prompts[0].content[0].text, /补一条测试再继续/)
   assert.equal(host.state().phase, 'active')
   assert.equal(response.body.pause, null)
+  assert.equal(host.guards[0]({ agent: host.agent }), undefined)
 })
 
 test('rejects non-loopback, cross-site, wrong-method and malformed action requests', async () => {
