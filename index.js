@@ -224,6 +224,16 @@ export function apply(ctx, config = {}) {
     continuePrompt: config.continuePrompt,
   })
 
+  if (typeof ctx.provide === 'function') {
+    // Optional coordination surface for plugins such as time expectation.
+    // Consumers read it with ctx.get('pauseReport') so they keep working when
+    // this plugin is disabled.
+    ctx.provide('pauseReport', {
+      isPausing: (sessionId) => service.isPausing(sessionId),
+      parseContinuation: (text) => service.parseContinuation(text),
+    })
+  }
+
   ctx.effect(() => () => service.dispose(), 'pause-report: service')
   ctx.effect(
     () => ctx.on('session/event', (session, event) => service.onSessionEvent(session, event)),

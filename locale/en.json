@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Pause and report",
-    "description": "Pause a long-running task after its current step, ask the same session to report its progress, then continue with optional new instructions from the DSH composer while preserving prior conversation, tool results, and reasoning records. Immediate interruption is not offered."
+    "description": "Pause a long-running task through a compact pause icon beside the native send/stop button, ask the same session to report its progress, then continue with optional new instructions from the DSH composer; the icon becomes a continue control while paused and no controls or status text are shown in the composer dock. Prior conversation, tool results, and reasoning records are preserved. Immediate interruption is not offered."
   }
 }

@@ -368,3 +368,20 @@ test('the original failed session is not turned into a fake success', async () =
   await assert.rejects(() => service.continueTask(agent.id, '继续'), (error) => error.code === 'NOT_PAUSED')
   assert.equal(service.snapshot(agent.id).pause, null)
 })
+
+test('reports the pause phase and recovers the raw instruction from its continue prompt', async () => {
+  const { agent, service, prompts } = makeHarness()
+  assert.equal(service.isPausing(agent.id), false)
+  await pauseAtBoundary(service, agent)
+  assert.equal(service.isPausing(agent.id), true)
+  agent.finishTurn()
+  await flush()
+  assert.equal(service.isPausing(agent.id), true)
+  finishReport(agent, service, agent.followupCalls[0].id)
+  assert.equal(service.isPausing(agent.id), false)
+
+  await service.continueTask(agent.id, '先补暂停兼容的测试')
+  assert.equal(service.isPausing(agent.id), false)
+  assert.equal(service.parseContinuation(prompts[0].content[0].text), '先补暂停兼容的测试')
+  assert.equal(service.parseContinuation('普通用户消息'), null)
+})

@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 import test from 'node:test'
 
 import { apply, inject } from '../index.js'
+import { CONTINUED_INSTRUCTION_PREFIX } from '../lib/service.js'
 
 function deferred() {
   let resolve
@@ -66,8 +67,13 @@ function makeHarness() {
   const routes = new Map()
   const listeners = new Map()
   const guards = []
+  const provided = new Map()
   const ctx = {
     effect(setup) { return setup() },
+    provide(name, value) {
+      provided.set(name, value)
+      return () => provided.delete(name)
+    },
     agents: { get: (id) => (id === agent.id ? agent : undefined) },
     goals,
     sessionController: {
@@ -103,6 +109,7 @@ function makeHarness() {
     listeners,
     prompts,
     guards,
+    provided,
     state: () => goal,
     emit(name, ...args) {
       for (const listener of listeners.get(name) ?? []) listener(...args)
@@ -267,4 +274,18 @@ test('does not expose subagent sessions as pause targets', async () => {
   })
   assert.equal(pause.status, 409)
   assert.equal(pause.body.error, 'SUBAGENT_UNSUPPORTED')
+})
+
+test('provides the narrow pauseReport service for optional cross-plugin integration', () => {
+  const host = makeHarness()
+  const api = host.provided.get('pauseReport')
+  assert.ok(api)
+  assert.equal(typeof api.isPausing, 'function')
+  assert.equal(typeof api.parseContinuation, 'function')
+  assert.equal(api.isPausing('session-route'), false)
+  assert.equal(api.parseContinuation('普通用户消息'), null)
+  assert.equal(
+    api.parseContinuation(`${CONTINUED_INSTRUCTION_PREFIX}补充要求`),
+    '补充要求',
+  )
 })

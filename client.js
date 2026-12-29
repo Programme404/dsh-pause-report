@@ -1,9 +1,10 @@
 /* dsh-pause-report — browser half.
  *
- * Adds two controls while a long task is running:
- *   - pause after the current step, then ask for a progress report
- *   - interrupt immediately, then ask for a progress report
- * After the report, the same Session can continue with optional new instructions.
+ * Adds one compact pause/continue control to the native composer toolbar:
+ *   - while a long task runs, request a pause after the current step
+ *   - after pausing, continue the task with the composer draft as optional instructions
+ * The control sits immediately before the native send/stop button and uses the
+ * same compact ghost-button proportions as the microphone control.
  */
 ;(function () {
   const loader = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined
@@ -13,21 +14,18 @@
     id: 'dsh-pause-report',
     factory(require) {
       const React = require('react')
-      const h = React.createElement
       const { useEffect, useRef, useState } = React
 
       const NS = 'dsh-pause-report'
 
       const ZH = {
-        pauseSoft: '本步后暂停并汇报',
-        pauseSoftTitle: '等当前步骤或工具返回后，要求模型汇报当前成果并暂停',
+        pauseSoft: '本步后暂停',
+        pauseSoftTitle: '等当前步骤或工具返回后暂停任务，并生成当前成果汇报',
         pauseAndReport: '暂停并汇报',
-        pauseAndReportTitle: '暂停当前目标并请求当前成果汇报',
+        pauseAndReportTitle: '暂停当前任务并请求当前成果汇报',
         waitingBoundary: '已请求在当前步骤结束后暂停，等待步骤完成…',
         pausing: '正在暂停当前任务并准备汇报…',
         reporting: '已暂停，正在生成当前成果汇报…',
-        paused: '已暂停。可在输入框补充新指令后继续。',
-        manualPaused: '目标已暂停。可在输入框补充新指令后继续。',
         continued: '任务正在继续…',
         error: '操作失败：{message}',
         continueWith: '注入指令并继续',
@@ -37,15 +35,13 @@
       }
 
       const EN = {
-        pauseSoft: 'Pause after step & report',
-        pauseSoftTitle: 'Let the current step or tool finish, then request a progress report and pause',
+        pauseSoft: 'Pause after step',
+        pauseSoftTitle: 'Let the current step or tool finish, then pause and report the current progress',
         pauseAndReport: 'Pause and report',
         pauseAndReportTitle: 'Pause the current goal and request a progress report',
         waitingBoundary: 'Pause requested after the current step; waiting for it to finish…',
         pausing: 'Pausing the current task and preparing a report…',
         reporting: 'Paused; generating the progress report…',
-        paused: 'Paused. Add new instructions in the composer, then continue.',
-        manualPaused: 'Goal paused. Add new instructions in the composer, then continue.',
         continued: 'Continuing the task…',
         error: 'Action failed: {message}',
         continueWith: 'Add instruction and continue',
@@ -55,6 +51,8 @@
       }
 
       const BUSY_PHASES = new Set(['waiting-boundary', 'pausing', 'reporting', 'continuing'])
+      const TOGGLE_ATTRIBUTE = 'data-pause-report-toggle'
+      const SVG_NS = 'http://www.w3.org/2000/svg'
 
       let translate
 
@@ -113,52 +111,48 @@
       }
 
       const CSS = `
-.dsh-pause-report {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--dsw-alias-label-secondary, #5f6b7a);
-  font-size: 12px;
-  line-height: 20px;
-}
-.dsh-pause-report__row {
-  display: flex;
-  flex-wrap: wrap;
+.dsh-pause-report-toggle {
+  box-sizing: border-box;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.dsh-pause-report__status {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.dsh-pause-report__status[data-tone="error"] {
-  color: var(--dsw-alias-state-error-primary, #b42318);
-}
-.dsh-pause-report__button {
-  appearance: none;
-  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 7px;
-  background: var(--dsw-alias-bg-layer-1, transparent);
-  color: var(--dsw-alias-label-primary, #1f2937);
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
   cursor: pointer;
+  flex: none;
   font: inherit;
-  line-height: 22px;
-  padding: 1px 8px;
-  white-space: nowrap;
+  line-height: 18px;
 }
-.dsh-pause-report__button:hover:not(:disabled) {
-  border-color: var(--dsw-alias-brand-primary, #1d5d9a);
+.dsh-pause-report-toggle[hidden] {
+  display: none;
 }
-.dsh-pause-report__button:focus-visible {
+.dsh-pause-report-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.dsh-pause-report-toggle:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary, #1d5d9a);
   outline-offset: 1px;
 }
-.dsh-pause-report__button:disabled {
-  cursor: default;
-  opacity: 0.55;
+.dsh-pause-report-toggle:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.dsh-pause-report-toggle[data-tone="error"] {
+  color: var(--dsw-alias-state-error-primary, #b42318);
+}
+.dsh-pause-report-toggle > svg {
+  display: block;
+  flex: none;
+}
+@media (hover: hover) {
+  .dsh-pause-report-toggle:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 `
 
@@ -179,7 +173,47 @@
         }
       }
 
-      function PauseReportControls(props) {
+      /** Same 16-unit artwork box and regular 1px stroke as the native mic icon. */
+      function createIcon(mode) {
+        const svg = document.createElementNS(SVG_NS, 'svg')
+        svg.setAttribute('width', '18')
+        svg.setAttribute('height', '18')
+        svg.setAttribute('viewBox', '0 0 16 16')
+        svg.setAttribute('fill', 'none')
+        svg.setAttribute('stroke', 'currentColor')
+        svg.setAttribute('stroke-width', '1')
+        svg.setAttribute('aria-hidden', 'true')
+        const shape = (tag, attributes) => {
+          const element = document.createElementNS(SVG_NS, tag)
+          for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
+          svg.appendChild(element)
+        }
+        shape('circle', {
+          cx: '8',
+          cy: '8',
+          r: '6.5',
+          'vector-effect': 'non-scaling-stroke',
+        })
+        if (mode === 'pause') {
+          shape('path', { d: 'M6.5 5V11', 'vector-effect': 'non-scaling-stroke' })
+          shape('path', { d: 'M9.5 5V11', 'vector-effect': 'non-scaling-stroke' })
+        } else {
+          shape('path', {
+            d: 'M10.3329 7.91346C10.3996 7.95195 10.3996 8.04818 10.3329 8.08667L6.78304 10.1362C6.71638 10.1747 6.63304 10.1266 6.63304 10.0496L6.63304 5.95055C6.63304 5.87357 6.71638 5.82546 6.78304 5.86395L10.3329 7.91346Z',
+            'vector-effect': 'non-scaling-stroke',
+          })
+        }
+        return svg
+      }
+
+      function findComposerCard(sessionId) {
+        for (const card of document.querySelectorAll('[data-composer-card]')) {
+          if (card.getAttribute('data-composer-session') === sessionId) return card
+        }
+        return null
+      }
+
+      function PauseToggleController(props) {
         const sessionId = props.sessionId
         const sessionRunning = props.useSession((session) => session?.running) ?? false
         const inputDraft = props.useInput((state) => state?.draft ?? '')
@@ -189,6 +223,9 @@
         const [action, setAction] = useState(null)
         const [actionError, setActionError] = useState('')
         const requestSeq = useRef(0)
+        const buttonRef = useRef(null)
+        const clickRef = useRef(null)
+        const actionInFlight = useRef(false)
         const draftRef = useRef(inputDraft)
         draftRef.current = inputDraft
 
@@ -224,24 +261,124 @@
           }
         }, [sessionId, sessionRunning, refresh])
 
-        if (!sessionId) return null
-        if (snapshot === null) return null
-        if (snapshot.supported === false) return null
+        useEffect(() => {
+          if (!sessionId || typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+            return undefined
+          }
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'dsh-pause-report-toggle'
+          button.setAttribute(TOGGLE_ATTRIBUTE, '')
+          button.hidden = true
+          button.addEventListener('mousedown', (event) => {
+            if (event.cancelable) event.preventDefault()
+          })
+          button.addEventListener('click', () => {
+            if (typeof clickRef.current === 'function') clickRef.current()
+          })
+          buttonRef.current = button
 
-        const pause = snapshot?.pause
-        const goal = snapshot?.goal
-        const busyPhase = pause !== null && pause !== undefined && BUSY_PHASES.has(pause.phase)
-        const running = snapshot.running === true
-        const canPause = snapshot.canPause === true
+          // DSH's composer card ends with its toolbar row; the row's last
+          // child is the trailing group holding the input slots, the voice
+          // activity, and the native send/stop buttons. Keeping this button
+          // as a direct child immediately before those buttons preserves the
+          // native layout gap and leaves the voice input untouched.
+          const ensurePlaced = () => {
+            const card = findComposerCard(sessionId)
+            const row = card?.lastElementChild ?? null
+            const trailing = row?.lastElementChild ?? null
+            if (!trailing) {
+              if (button.parentNode) button.remove()
+              return
+            }
+            const anchor = Array.from(trailing.children)
+              .find((child) => child.tagName === 'BUTTON' && child !== button) ?? null
+            if (button.parentNode !== trailing || button.nextElementSibling !== anchor) {
+              trailing.insertBefore(button, anchor)
+            }
+          }
+
+          let pending
+          const schedule = () => {
+            if (pending !== undefined) return
+            pending = setTimeout(() => {
+              pending = undefined
+              ensurePlaced()
+            }, 80)
+          }
+          ensurePlaced()
+          const observer = new MutationObserver(schedule)
+          if (document.body) observer.observe(document.body, { childList: true, subtree: true })
+          return () => {
+            observer.disconnect()
+            if (pending !== undefined) clearTimeout(pending)
+            if (button.parentNode) button.remove()
+            if (buttonRef.current === button) buttonRef.current = null
+          }
+        }, [sessionId])
+
+        const pause = snapshot?.pause ?? null
+        const goal = snapshot?.goal ?? null
+        const busyPhase = pause !== null && BUSY_PHASES.has(pause.phase)
+        const canPause = snapshot?.canPause === true
         const canContinue = snapshot?.canContinue === true
-        const paused = pause?.phase === 'paused'
         const manualPaused = goal?.phase === 'paused'
-        const visible = running || busyPhase || canPause || canContinue || paused || manualPaused
-          || pause?.phase === 'error'
-        if (!visible) return null
+        const pauseActive = pause !== null
+          && (BUSY_PHASES.has(pause.phase) || pause.phase === 'paused' || pause.phase === 'error')
+        const mode = pauseActive || manualPaused ? 'continue' : 'pause'
+        const visible = snapshot !== null
+          && snapshot.supported !== false
+          && (canPause || canContinue || busyPhase || pauseActive || manualPaused)
+        const actionPending = action !== null
+        const disabled = actionPending || (mode === 'pause' ? !canPause : !canContinue)
+        const running = snapshot?.running === true
+        const hasDraft = typeof inputDraft === 'string' && inputDraft.trim() !== ''
 
-        const pauseState = action !== null
+        let label
+        let title
+        if (busyPhase) {
+          label = title = pause.phase === 'waiting-boundary'
+            ? tt('waitingBoundary')
+            : pause.phase === 'pausing'
+              ? tt('pausing')
+              : pause.phase === 'reporting'
+                ? tt('reporting')
+                : tt('continued')
+        } else if (mode === 'pause') {
+          label = running ? tt('pauseSoft') : tt('pauseAndReport')
+          title = running ? tt('pauseSoftTitle') : tt('pauseAndReportTitle')
+        } else {
+          label = hasDraft
+            ? tt('continueWith')
+            : manualPaused ? tt('continueGoal') : tt('continuePlain')
+          title = tt('continueTitle')
+        }
+
+        const errorText = actionError
+          || (pause?.phase === 'error' ? (pause.error || pause.errorCode || '') : '')
+        const tone = errorText !== '' ? 'error' : 'normal'
+        if (errorText !== '') title = tt('error', { message: errorText })
+
+        useEffect(() => {
+          const button = buttonRef.current
+          if (!button) return
+          button.hidden = !visible
+          button.disabled = !visible || disabled
+          if (label) button.setAttribute('aria-label', label)
+          else button.removeAttribute('aria-label')
+          if (title) button.setAttribute('title', title)
+          else button.removeAttribute('title')
+          if (tone === 'error') button.setAttribute('data-tone', 'error')
+          else button.removeAttribute('data-tone')
+          if (button.getAttribute('data-mode') !== mode) {
+            while (button.firstChild) button.removeChild(button.firstChild)
+            button.appendChild(createIcon(mode))
+            button.setAttribute('data-mode', mode)
+          }
+        }, [visible, disabled, label, title, tone, mode])
+
         const runPause = async () => {
+          actionInFlight.current = true
           setAction('pause')
           setActionError('')
           try {
@@ -252,18 +389,21 @@
           } catch (error) {
             setActionError(error instanceof Error ? error.message : String(error))
           } finally {
+            actionInFlight.current = false
             setAction(null)
           }
         }
+
         const runContinue = async () => {
-          const submittedDraft = inputDraft
+          const submittedDraft = typeof draftRef.current === 'string' ? draftRef.current : ''
+          actionInFlight.current = true
           setAction('continue')
           setActionError('')
           try {
             const data = await postAction('continue', { sessionId, instruction: submittedDraft })
             requestSeq.current += 1
             setSnapshot(data)
-            if (typeof submittedDraft === 'string' && submittedDraft.trim() !== ''
+            if (submittedDraft.trim() !== ''
               && draftRef.current === submittedDraft
               && inputActions && typeof inputActions.setDraft === 'function') {
               inputActions.setDraft('')
@@ -272,76 +412,18 @@
           } catch (error) {
             setActionError(error instanceof Error ? error.message : String(error))
           } finally {
+            actionInFlight.current = false
             setAction(null)
           }
         }
 
-        let status
-        let statusTone = 'normal'
-        if (pause?.phase === 'waiting-boundary') status = tt('waitingBoundary')
-        else if (pause?.phase === 'pausing') status = tt('pausing')
-        else if (pause?.phase === 'reporting') status = tt('reporting')
-        else if (pause?.phase === 'continuing') status = tt('continued')
-        else if (pause?.phase === 'paused' && !running) status = tt('paused')
-        else if (pause?.phase === 'error') {
-          status = tt('error', { message: pause.error || pause.errorCode || '' })
-          statusTone = 'error'
-        } else if (manualPaused && !running) status = tt('manualPaused')
+        clickRef.current = () => {
+          if (!visible || disabled || actionInFlight.current) return
+          if (mode === 'continue') void runContinue()
+          else void runPause()
+        }
 
-        const visibleError = actionError || (statusTone === 'error' ? '' : null)
-        const plainContinueLabel = typeof inputDraft === 'string' && inputDraft.trim() !== ''
-          ? tt('continueWith')
-          : (manualPaused || (goal?.phase === 'paused') ? tt('continueGoal') : tt('continuePlain'))
-
-        const rows = []
-        if (status) {
-          rows.push(h('div', {
-            key: 'status',
-            className: 'dsh-pause-report__status',
-            'data-tone': statusTone,
-            role: statusTone === 'error' ? 'alert' : 'status',
-            'aria-live': 'polite',
-          }, status))
-        }
-        if (visibleError) {
-          rows.push(h('div', {
-            key: 'action-error',
-            className: 'dsh-pause-report__status',
-            'data-tone': 'error',
-            role: 'alert',
-          }, tt('error', { message: visibleError })))
-        }
-        if (!busyPhase && canPause) {
-          rows.push(h('div', { key: 'pause-row', className: 'dsh-pause-report__row' }, [
-            h('button', {
-              key: 'pause',
-              type: 'button',
-              className: 'dsh-pause-report__button',
-              title: running ? tt('pauseSoftTitle') : tt('pauseAndReportTitle'),
-              'aria-label': running ? tt('pauseSoft') : tt('pauseAndReport'),
-              disabled: pauseState,
-              onClick: () => { void runPause() },
-            }, running ? tt('pauseSoft') : tt('pauseAndReport')),
-          ]))
-        }
-        if (!busyPhase && canContinue) {
-          rows.push(h('div', { key: 'continue-row', className: 'dsh-pause-report__row' }, [
-            h('button', {
-              key: 'continue',
-              type: 'button',
-              className: 'dsh-pause-report__button',
-              title: tt('continueTitle'),
-              disabled: pauseState,
-              onClick: () => { void runContinue() },
-            }, plainContinueLabel),
-          ]))
-        }
-        if (rows.length === 0) return null
-        return h('div', {
-          className: 'dsh-pause-report',
-          role: 'group',
-          'aria-label': tt('pauseAndReport'),
-        }, rows)
+        return null
       }
 
       function apply(ctx) {
@@ -372,13 +454,15 @@
         }, 'pause-report: locale')
 
         ctx.effect(() => injectStyles(), 'pause-report: styles')
+        // The floating controller renders no slot content itself: it attaches
+        // the compact toggle to the native composer toolbar. Registering it in
+        // the input row ties its lifecycle and session props to that composer.
         ctx.effect(
-          () => slots.inject('conversation.composer.dock', () => slots.register({
-            name: 'conversation.composer.dock',
-            id: 'pause-report-controls',
-            order: 6,
-          }, PauseReportControls)),
-          'pause-report: controls',
+          () => slots.inject('conversation.input.right', () => slots.register({
+            name: 'conversation.input.right',
+            id: 'pause-report-toggle',
+          }, PauseToggleController)),
+          'pause-report: toggle',
         )
       }
 
