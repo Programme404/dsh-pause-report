@@ -56,6 +56,14 @@ function isLoopbackRequest(req) {
   }
 }
 
+function isOwnerPeer(peer) {
+  try {
+    return peer?.principal?.kind === 'owner'
+  } catch {
+    return false
+  }
+}
+
 function sendJson(res, status, payload) {
   if (res.writableEnded) return
   res.writeHead(status, {
@@ -74,18 +82,22 @@ async function readJsonBody(req) {
   if (contentTypeOf(req) !== 'application/json') {
     throw new RequestError(415, 'CONTENT_TYPE', 'Use application/json for this action.')
   }
-  let raw = ''
+  const chunks = []
+  let size = 0
   try {
     for await (const chunk of req) {
-      raw += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
-      if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
+      size += buffer.byteLength
+      if (size > MAX_BODY_BYTES) {
         throw new RequestError(413, 'BODY_TOO_LARGE', 'The request body is too large.')
       }
+      chunks.push(buffer)
     }
   } catch (error) {
     if (error instanceof RequestError) throw error
     throw new RequestError(400, 'INVALID_BODY', 'The request body could not be read.')
   }
+  const raw = Buffer.concat(chunks).toString('utf8')
   if (raw.trim() === '') throw new RequestError(400, 'INVALID_BODY', 'A JSON body is required.')
   try {
     return JSON.parse(raw)
@@ -128,8 +140,9 @@ function createRoutes(ctx, service) {
     {
       kind: 'exact',
       path: `${ROUTE_PREFIX}/state`,
-      handler: async (req, res) => {
-        if (!isLoopbackRequest(req)) {
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!isLoopbackRequest(req) || !isOwnerPeer(peer)) {
           sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'only loopback same-origin requests are accepted' })
           return
         }
@@ -148,8 +161,9 @@ function createRoutes(ctx, service) {
     {
       kind: 'exact',
       path: `${ROUTE_PREFIX}/pause`,
-      handler: async (req, res) => {
-        if (!isLoopbackRequest(req)) {
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!isLoopbackRequest(req) || !isOwnerPeer(peer)) {
           sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'only loopback same-origin requests are accepted' })
           return
         }
@@ -175,8 +189,9 @@ function createRoutes(ctx, service) {
     {
       kind: 'exact',
       path: `${ROUTE_PREFIX}/continue`,
-      handler: async (req, res) => {
-        if (!isLoopbackRequest(req)) {
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!isLoopbackRequest(req) || !isOwnerPeer(peer)) {
           sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'only loopback same-origin requests are accepted' })
           return
         }
@@ -220,6 +235,10 @@ export function apply(ctx, config = {}) {
   ctx.effect(
     () => ctx.on('agent/disposed', ({ agent }) => service.onAgentDisposed(agent)),
     'pause-report: agent disposal',
+  )
+  ctx.effect(
+    () => ctx.on('agent/inbox/discarded', ({ agent, message }) => service.onInboxDiscarded(agent, message)),
+    'pause-report: discarded report request',
   )
   ctx.effect(
     () => ctx.on('session/disposed', (session) => service.onSessionDisposed(session)),

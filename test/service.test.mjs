@@ -63,6 +63,7 @@ function makeHarness(options = {}) {
   const goalCalls = []
   const prompts = []
   let requestNumber = 0
+  let failResumeOnce = options.failResumeOnce === true
   const goals = {
     get(current) {
       return current === agent ? state.goal : undefined
@@ -79,6 +80,10 @@ function makeHarness(options = {}) {
     resume(current, ref) {
       goalCalls.push({ action: 'resume', ref })
       assert.equal(current, agent)
+      if (failResumeOnce) {
+        failResumeOnce = false
+        throw new Error('resume failed')
+      }
       if (!state.goal || state.goal.phase !== 'paused') throw new Error('goal is not paused')
       assert.equal(ref.id, state.goal.id)
       assert.equal(ref.revision, state.goal.revision)
@@ -222,6 +227,49 @@ test('soft pause also works for a long turn without a goal', async () => {
   assert.equal(snapshot.canContinue, true)
 })
 
+test('a report request removed before it is admitted becomes a recoverable error', async () => {
+  const { agent, service } = makeHarness()
+  await service.requestPause(agent.id, 'hard')
+  agent.finishTurn()
+  await flush()
+  const reportMessage = agent.followupCalls[0]
+  service.onInboxDiscarded(agent, { id: reportMessage.id })
+  const snapshot = service.snapshot(agent.id)
+  assert.equal(snapshot.pause.phase, 'error')
+  assert.equal(snapshot.pause.errorCode, 'REPORT_NOT_DELIVERED')
+  assert.equal(snapshot.canContinue, true)
+
+  await service.continueTask(agent.id, '重新继续')
+  assert.equal(agent.followupCalls.length, 1)
+  assert.equal(service.snapshot(agent.id).pause, null)
+})
+
+test('an idle edge without an admitted report request does not leave the controls busy', async () => {
+  const { agent, service } = makeHarness()
+  await service.requestPause(agent.id, 'hard')
+  agent.finishTurn()
+  await flush()
+  service.onAgentStatus(agent, 'idle')
+  const snapshot = service.snapshot(agent.id)
+  assert.equal(snapshot.pause.phase, 'error')
+  assert.equal(snapshot.pause.errorCode, 'REPORT_NOT_DELIVERED')
+  assert.equal(snapshot.busy, false)
+})
+
+test('a lost report without a goal remains recoverable from the error state', async () => {
+  const { agent, service, prompts } = makeHarness({ goal: null })
+  await service.requestPause(agent.id, 'hard')
+  agent.finishTurn()
+  await flush()
+  service.onInboxDiscarded(agent, { id: agent.followupCalls[0].id })
+  const snapshot = service.snapshot(agent.id)
+  assert.equal(snapshot.pause.phase, 'error')
+  assert.equal(snapshot.canContinue, true)
+  await service.continueTask(agent.id, '重新继续')
+  assert.equal(prompts.length, 1)
+  assert.equal(service.snapshot(agent.id).pause, null)
+})
+
 test('continuing with new instructions injects them into the same Session, then resumes the paused goal', async () => {
   const { agent, service, goalCalls, prompts, state } = makeHarness()
   await service.requestPause(agent.id, 'hard')
@@ -236,6 +284,26 @@ test('continuing with new instructions injects them into the same Session, then 
   assert.equal(prompts[0].mode, 'queue')
   assert.match(prompts[0].content[0].text, /先处理 UI，再继续迁移/)
   assert.equal(goalCalls.at(-1).action, 'resume')
+  assert.equal(state.goal.phase, 'active')
+  assert.equal(service.snapshot(agent.id).pause, null)
+})
+
+test('a partial continue can retry resume without duplicating the accepted instruction', async () => {
+  const { agent, service, prompts, state } = makeHarness({
+    agent: { status: 'idle' },
+    goal: activeGoal({ phase: 'paused', activation: 'disarmed' }),
+    failResumeOnce: true,
+  })
+  await assert.rejects(
+    () => service.continueTask(agent.id, '只改测试'),
+    (error) => error.code === 'CONTINUE_FAILED' && /新指令已写入会话/.test(error.message),
+  )
+  assert.equal(prompts.length, 1)
+  assert.equal(service.snapshot(agent.id).pause.phase, 'error')
+  assert.equal(state.goal.phase, 'paused')
+
+  await service.continueTask(agent.id, '只改测试')
+  assert.equal(prompts.length, 1)
   assert.equal(state.goal.phase, 'active')
   assert.equal(service.snapshot(agent.id).pause, null)
 })
@@ -288,6 +356,18 @@ test('a manually paused goal offers continuation and rejects invalid pause actio
 
   state.goal = activeGoal({ phase: 'paused', roundsStarted: 256, maxGoalRounds: 256 })
   await assert.rejects(() => service.continueTask(agent.id, ''), (error) => error.code === 'GOAL_ROUNDS_EXHAUSTED')
+})
+
+test('a goal paused through the existing Goal surface can be continued with a new instruction', async () => {
+  const { agent, service, goalCalls, prompts, state } = makeHarness({
+    agent: { status: 'idle' },
+    goal: activeGoal({ phase: 'paused', activation: 'disarmed' }),
+  })
+  await service.continueTask(agent.id, '先修这个测试')
+  assert.equal(prompts.length, 1)
+  assert.match(prompts[0].content[0].text, /先修这个测试/)
+  assert.equal(goalCalls.at(-1).action, 'resume')
+  assert.equal(state.goal.phase, 'active')
 })
 
 test('rejects a concurrent pause while a pause/report flow is in progress', async () => {

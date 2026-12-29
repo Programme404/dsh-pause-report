@@ -14,7 +14,7 @@
     factory(require) {
       const React = require('react')
       const h = React.createElement
-      const { useEffect, useState } = React
+      const { useEffect, useRef, useState } = React
 
       const NS = 'dsh-pause-report'
 
@@ -22,7 +22,7 @@
         pauseSoft: '本步后暂停并汇报',
         pauseSoftTitle: '等当前步骤或工具返回后，要求模型汇报当前成果并暂停',
         pauseHard: '立即暂停并汇报',
-        pauseHardTitle: '立即中断当前步骤或工具，随后要求模型汇报当前成果并暂停',
+        pauseHardTitle: '立即中断当前步骤或工具；已排队的用户消息仍会先处理，随后要求模型汇报当前成果并暂停',
         pauseAndReport: '暂停并汇报',
         pauseAndReportTitle: '暂停当前目标并请求当前成果汇报',
         waitingBoundary: '已请求在当前步骤结束后暂停，等待步骤完成…',
@@ -44,7 +44,7 @@
         pauseSoft: 'Pause after step & report',
         pauseSoftTitle: 'Let the current step or tool finish, then request a progress report and pause',
         pauseHard: 'Pause now & report',
-        pauseHardTitle: 'Interrupt the current step or tool immediately, then request a progress report and pause',
+        pauseHardTitle: 'Interrupt the current step or tool immediately; already queued user messages still run first, then the model reports and pauses',
         pauseAndReport: 'Pause and report',
         pauseAndReportTitle: 'Pause the current goal and request a progress report',
         waitingBoundary: 'Pause requested after the current step; waiting for it to finish…',
@@ -225,6 +225,7 @@
         const [instruction, setInstruction] = useState('')
         const [action, setAction] = useState(null)
         const [actionError, setActionError] = useState('')
+        const requestSeq = useRef(0)
 
         useEffect(() => {
           if (!sessionId) {
@@ -235,9 +236,10 @@
           let timer
           const tick = async () => {
             let data
+            const seq = ++requestSeq.current
             try {
               data = await requestJson(statePath(sessionId))
-              if (!cancelled) setSnapshot(data)
+              if (!cancelled && seq === requestSeq.current) setSnapshot(data)
             } catch {
               /* keep the previous state across transient local fetch failures */
             }
@@ -258,20 +260,20 @@
         }, [sessionId, sessionRunning, refresh])
 
         if (!sessionId) return null
-        if (snapshot !== null && snapshot.supported === false) return null
+        if (snapshot === null) return null
+        if (snapshot.supported === false) return null
 
         const pause = snapshot?.pause
         const goal = snapshot?.goal
         const busyPhase = pause !== null && pause !== undefined && BUSY_PHASES.has(pause.phase)
-        const supported = snapshot === null || snapshot.supported !== false
-        const running = snapshot?.running ?? sessionRunning
-        const canPause = snapshot === null ? sessionRunning : snapshot.canPause === true
+        const running = snapshot.running === true
+        const canPause = snapshot.canPause === true
         const canContinue = snapshot?.canContinue === true
         const paused = pause?.phase === 'paused'
         const manualPaused = goal?.phase === 'paused'
         const visible = running || busyPhase || canPause || canContinue || paused || manualPaused
           || pause?.phase === 'error'
-        if (!supported || !visible) return null
+        if (!visible) return null
 
         const pauseState = action !== null
         const runPause = async (mode) => {
@@ -279,6 +281,7 @@
           setActionError('')
           try {
             const data = await postAction('pause', { sessionId, mode })
+            requestSeq.current += 1
             setSnapshot(data)
             setRefresh((value) => value + 1)
           } catch (error) {
@@ -292,6 +295,7 @@
           setActionError('')
           try {
             const data = await postAction('continue', { sessionId, instruction })
+            requestSeq.current += 1
             setSnapshot(data)
             setInstruction('')
             setRefresh((value) => value + 1)
@@ -308,11 +312,11 @@
         else if (pause?.phase === 'pausing') status = tt('pausing')
         else if (pause?.phase === 'reporting') status = tt('reporting')
         else if (pause?.phase === 'continuing') status = tt('continued')
-        else if (pause?.phase === 'paused') status = tt('paused')
+        else if (pause?.phase === 'paused' && !running) status = tt('paused')
         else if (pause?.phase === 'error') {
           status = tt('error', { message: pause.error || pause.errorCode || '' })
           statusTone = 'error'
-        } else if (manualPaused) status = tt('manualPaused')
+        } else if (manualPaused && !running) status = tt('manualPaused')
 
         const visibleError = actionError || (statusTone === 'error' ? '' : null)
         const plainContinueLabel = instruction.trim() !== ''

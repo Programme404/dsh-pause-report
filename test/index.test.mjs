@@ -118,6 +118,7 @@ async function callRoute(route, {
   host = '127.0.0.1:64406',
   origin,
   contentType = 'application/json',
+  principalKind = 'owner',
 } = {}) {
   const payload = body === undefined ? '' : JSON.stringify(body)
   const req = Readable.from(payload === '' ? [] : [Buffer.from(payload)])
@@ -134,7 +135,7 @@ async function callRoute(route, {
     writeHead(nextStatus) { status = nextStatus },
     end(chunk) { raw = String(chunk ?? ''); ended = true },
   }
-  await route.handler(req, res)
+  await route.handler(req, res, { principal: { kind: principalKind } })
   return { status, body: JSON.parse(raw) }
 }
 
@@ -149,7 +150,7 @@ test('installs the expected Host dependencies and routes', () => {
     '/api/pause-report/pause',
     '/api/pause-report/state',
   ])
-  for (const event of ['session/event', 'agent/status', 'agent/disposed', 'session/disposed']) {
+  for (const event of ['session/event', 'agent/status', 'agent/disposed', 'agent/inbox/discarded', 'session/disposed']) {
     assert.ok((host.listeners.get(event)?.length ?? 0) >= 1, `missing listener ${event}`)
   }
 })
@@ -224,6 +225,10 @@ test('rejects non-loopback, cross-site, wrong-method and malformed action reques
   assert.equal((await callRoute(stateRoute, {
     url: '/api/pause-report/state?sessionId=session-route',
     origin: 'https://evil.example',
+  })).status, 403)
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    principalKind: 'guest',
   })).status, 403)
   assert.equal((await callRoute(stateRoute, {
     url: '/api/pause-report/state?sessionId=session-route',
