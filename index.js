@@ -176,10 +176,11 @@ function createRoutes(ctx, service) {
           if (!isValidSessionId(body?.sessionId)) {
             throw new RequestError(400, 'INVALID_SESSION', 'invalid sessionId')
           }
-          if (body.mode !== 'soft' && body.mode !== 'hard') {
-            throw new RequestError(400, 'INVALID_MODE', 'mode must be "soft" or "hard"')
+          // Older clients sent mode; only the former step-boundary mode remains accepted.
+          if (body.mode !== undefined && body.mode !== 'soft') {
+            throw new RequestError(400, 'INVALID_MODE', 'mode must be "soft" when provided')
           }
-          const state = await service.requestPause(body.sessionId, body.mode)
+          const state = await service.requestPause(body.sessionId)
           sendJson(res, 200, { ok: true, ...state })
         } catch (error) {
           sendFailure(ctx, res, error)

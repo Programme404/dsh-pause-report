@@ -21,8 +21,6 @@
       const ZH = {
         pauseSoft: '本步后暂停并汇报',
         pauseSoftTitle: '等当前步骤或工具返回后，要求模型汇报当前成果并暂停',
-        pauseHard: '立即暂停并汇报',
-        pauseHardTitle: '立即中断当前步骤或工具；已排队的用户消息仍会先处理，随后要求模型汇报当前成果并暂停',
         pauseAndReport: '暂停并汇报',
         pauseAndReportTitle: '暂停当前目标并请求当前成果汇报',
         waitingBoundary: '已请求在当前步骤结束后暂停，等待步骤完成…',
@@ -41,8 +39,6 @@
       const EN = {
         pauseSoft: 'Pause after step & report',
         pauseSoftTitle: 'Let the current step or tool finish, then request a progress report and pause',
-        pauseHard: 'Pause now & report',
-        pauseHardTitle: 'Interrupt the current step or tool immediately; already queued user messages still run first, then the model reports and pauses',
         pauseAndReport: 'Pause and report',
         pauseAndReportTitle: 'Pause the current goal and request a progress report',
         waitingBoundary: 'Pause requested after the current step; waiting for it to finish…',
@@ -164,9 +160,6 @@
   cursor: default;
   opacity: 0.55;
 }
-.dsh-pause-report__button--danger {
-  color: var(--dsw-alias-state-warn-primary, #9a5b00);
-}
 `
 
       function injectStyles() {
@@ -248,11 +241,11 @@
         if (!visible) return null
 
         const pauseState = action !== null
-        const runPause = async (mode) => {
-          setAction(`pause-${mode}`)
+        const runPause = async () => {
+          setAction('pause')
           setActionError('')
           try {
-            const data = await postAction('pause', { sessionId, mode })
+            const data = await postAction('pause', { sessionId })
             requestSeq.current += 1
             setSnapshot(data)
             setRefresh((value) => value + 1)
@@ -319,28 +312,17 @@
           }, tt('error', { message: visibleError })))
         }
         if (!busyPhase && canPause) {
-          const buttons = []
-          if (running) {
-            buttons.push(h('button', {
-              key: 'soft',
+          rows.push(h('div', { key: 'pause-row', className: 'dsh-pause-report__row' }, [
+            h('button', {
+              key: 'pause',
               type: 'button',
               className: 'dsh-pause-report__button',
-              title: tt('pauseSoftTitle'),
-              'aria-label': tt('pauseSoft'),
+              title: running ? tt('pauseSoftTitle') : tt('pauseAndReportTitle'),
+              'aria-label': running ? tt('pauseSoft') : tt('pauseAndReport'),
               disabled: pauseState,
-              onClick: () => { void runPause('soft') },
-            }, tt('pauseSoft')))
-          }
-          buttons.push(h('button', {
-            key: 'hard',
-            type: 'button',
-            className: 'dsh-pause-report__button dsh-pause-report__button--danger',
-            title: running ? tt('pauseHardTitle') : tt('pauseAndReportTitle'),
-            'aria-label': running ? tt('pauseHard') : tt('pauseAndReport'),
-            disabled: pauseState,
-            onClick: () => { void runPause('hard') },
-          }, running ? tt('pauseHard') : tt('pauseAndReport')))
-          rows.push(h('div', { key: 'pause-row', className: 'dsh-pause-report__row' }, buttons))
+              onClick: () => { void runPause() },
+            }, running ? tt('pauseSoft') : tt('pauseAndReport')),
+          ]))
         }
         if (!busyPhase && canContinue) {
           rows.push(h('div', { key: 'continue-row', className: 'dsh-pause-report__row' }, [

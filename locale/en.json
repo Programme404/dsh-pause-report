@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Pause and report",
-    "description": "Pause a long-running task after its current step or immediately, ask the same session to report its progress, then continue with optional new instructions from the DSH composer while preserving prior conversation, tool results, and reasoning records."
+    "description": "Pause a long-running task after its current step, ask the same session to report its progress, then continue with optional new instructions from the DSH composer while preserving prior conversation, tool results, and reasoning records. Immediate interruption is not offered."
   }
 }

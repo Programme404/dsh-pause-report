@@ -1,8 +1,8 @@
 {
   "name": "dsh-pause-report",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Pause a long-running session at the next safe step or immediately, ask the same session to report progress, and continue with optional new instructions from the DSH composer while preserving history.",
+  "description": "Pause a long-running session after its current step, ask the same session to report progress, and continue with optional new instructions from the DSH composer while preserving history.",
   "type": "module",
   "exports": {
     ".": "./index.js",

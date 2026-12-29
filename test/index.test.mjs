@@ -170,7 +170,7 @@ test('serves the loopback state and performs pause/report/continue through the r
   response = await callRoute(pauseRoute, {
     method: 'POST',
     url: '/api/pause-report/pause',
-    body: { sessionId: 'session-route', mode: 'soft' },
+    body: { sessionId: 'session-route' },
   })
   assert.equal(response.status, 200)
   assert.equal(response.body.pause.phase, 'waiting-boundary')
@@ -238,9 +238,14 @@ test('rejects non-loopback, cross-site, wrong-method and malformed action reques
   assert.equal((await callRoute(pauseRoute, {
     method: 'POST',
     url: '/api/pause-report/pause',
-    body: { sessionId: 'session-route', mode: 'hard' },
+    body: { sessionId: 'session-route' },
     contentType: 'text/plain',
   })).status, 415)
+  assert.equal((await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route', mode: 'hard' },
+  })).status, 400)
   assert.equal((await callRoute(pauseRoute, {
     method: 'POST',
     url: '/api/pause-report/pause',
@@ -258,7 +263,7 @@ test('does not expose subagent sessions as pause targets', async () => {
   const pause = await callRoute(pauseRoute, {
     method: 'POST',
     url: '/api/pause-report/pause',
-    body: { sessionId: 'session-route', mode: 'hard' },
+    body: { sessionId: 'session-route' },
   })
   assert.equal(pause.status, 409)
   assert.equal(pause.body.error, 'SUBAGENT_UNSUPPORTED')
