@@ -28,16 +28,14 @@
         waitingBoundary: '已请求在当前步骤结束后暂停，等待步骤完成…',
         pausing: '正在暂停当前任务并准备汇报…',
         reporting: '已暂停，正在生成当前成果汇报…',
-        paused: '已暂停。可以注入新指令后继续。',
-        manualPaused: '目标已暂停。可以注入新指令后继续。',
+        paused: '已暂停。可在输入框补充新指令后继续。',
+        manualPaused: '目标已暂停。可在输入框补充新指令后继续。',
         continued: '任务正在继续…',
         error: '操作失败：{message}',
-        instructionLabel: '新指令',
-        instructionPlaceholder: '输入新指令（可选），保留此前成果继续任务',
         continueWith: '注入指令并继续',
         continueGoal: '恢复目标并继续',
         continuePlain: '继续任务',
-        continueTitle: '继续刚才暂停的任务',
+        continueTitle: '将输入框中的内容作为新指令（可选）并继续刚才暂停的任务',
       }
 
       const EN = {
@@ -50,16 +48,14 @@
         waitingBoundary: 'Pause requested after the current step; waiting for it to finish…',
         pausing: 'Pausing the current task and preparing a report…',
         reporting: 'Paused; generating the progress report…',
-        paused: 'Paused. Add new instructions and continue.',
-        manualPaused: 'Goal paused. Add new instructions and continue.',
+        paused: 'Paused. Add new instructions in the composer, then continue.',
+        manualPaused: 'Goal paused. Add new instructions in the composer, then continue.',
         continued: 'Continuing the task…',
         error: 'Action failed: {message}',
-        instructionLabel: 'New instruction',
-        instructionPlaceholder: 'Optional new instruction; continue while keeping prior work',
         continueWith: 'Add instruction and continue',
         continueGoal: 'Resume goal and continue',
         continuePlain: 'Continue task',
-        continueTitle: 'Continue the paused task',
+        continueTitle: 'Use the composer draft as an optional new instruction and continue the paused task',
       }
 
       const BUSY_PHASES = new Set(['waiting-boundary', 'pausing', 'reporting', 'continuing'])
@@ -171,33 +167,6 @@
 .dsh-pause-report__button--danger {
   color: var(--dsw-alias-state-warn-primary, #9a5b00);
 }
-.dsh-pause-report__form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: min(520px, 100%);
-}
-.dsh-pause-report__input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 42px;
-  max-height: 140px;
-  resize: vertical;
-  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base, transparent);
-  color: var(--dsw-alias-label-primary, #1f2937);
-  font: inherit;
-  line-height: 18px;
-  padding: 6px 8px;
-}
-.dsh-pause-report__input::placeholder {
-  color: var(--dsw-alias-label-secondary, #5f6b7a);
-}
-.dsh-pause-report__input:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary, #1d5d9a);
-  outline-offset: 1px;
-}
 `
 
       function injectStyles() {
@@ -220,12 +189,15 @@
       function PauseReportControls(props) {
         const sessionId = props.sessionId
         const sessionRunning = props.useSession((session) => session?.running) ?? false
+        const inputDraft = props.useInput((state) => state?.draft ?? '')
+        const inputActions = props.inputActions
         const [snapshot, setSnapshot] = useState(null)
         const [refresh, setRefresh] = useState(0)
-        const [instruction, setInstruction] = useState('')
         const [action, setAction] = useState(null)
         const [actionError, setActionError] = useState('')
         const requestSeq = useRef(0)
+        const draftRef = useRef(inputDraft)
+        draftRef.current = inputDraft
 
         useEffect(() => {
           if (!sessionId) {
@@ -291,13 +263,18 @@
           }
         }
         const runContinue = async () => {
+          const submittedDraft = inputDraft
           setAction('continue')
           setActionError('')
           try {
-            const data = await postAction('continue', { sessionId, instruction })
+            const data = await postAction('continue', { sessionId, instruction: submittedDraft })
             requestSeq.current += 1
             setSnapshot(data)
-            setInstruction('')
+            if (typeof submittedDraft === 'string' && submittedDraft.trim() !== ''
+              && draftRef.current === submittedDraft
+              && inputActions && typeof inputActions.setDraft === 'function') {
+              inputActions.setDraft('')
+            }
             setRefresh((value) => value + 1)
           } catch (error) {
             setActionError(error instanceof Error ? error.message : String(error))
@@ -319,7 +296,7 @@
         } else if (manualPaused && !running) status = tt('manualPaused')
 
         const visibleError = actionError || (statusTone === 'error' ? '' : null)
-        const plainContinueLabel = instruction.trim() !== ''
+        const plainContinueLabel = typeof inputDraft === 'string' && inputDraft.trim() !== ''
           ? tt('continueWith')
           : (manualPaused || (goal?.phase === 'paused') ? tt('continueGoal') : tt('continuePlain'))
 
@@ -366,33 +343,15 @@
           rows.push(h('div', { key: 'pause-row', className: 'dsh-pause-report__row' }, buttons))
         }
         if (!busyPhase && canContinue) {
-          rows.push(h('div', { key: 'continue-form', className: 'dsh-pause-report__form' }, [
-            h('textarea', {
-              key: 'instruction',
-              className: 'dsh-pause-report__input',
-              'aria-label': tt('instructionLabel'),
-              placeholder: tt('instructionPlaceholder'),
-              value: instruction,
-              rows: 2,
+          rows.push(h('div', { key: 'continue-row', className: 'dsh-pause-report__row' }, [
+            h('button', {
+              key: 'continue',
+              type: 'button',
+              className: 'dsh-pause-report__button',
+              title: tt('continueTitle'),
               disabled: pauseState,
-              onChange: (event) => { setInstruction(event.target.value) },
-              onKeyDown: (event) => {
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && action === null) {
-                  event.preventDefault()
-                  void runContinue()
-                }
-              },
-            }),
-            h('div', { key: 'continue-row', className: 'dsh-pause-report__row' }, [
-              h('button', {
-                key: 'continue',
-                type: 'button',
-                className: 'dsh-pause-report__button',
-                title: tt('continueTitle'),
-                disabled: pauseState,
-                onClick: () => { void runContinue() },
-              }, plainContinueLabel),
-            ]),
+              onClick: () => { void runContinue() },
+            }, plainContinueLabel),
           ]))
         }
         if (rows.length === 0) return null
