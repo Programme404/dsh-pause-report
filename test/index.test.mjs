@@ -142,7 +142,8 @@ async function callRoute(route, {
     writeHead(nextStatus) { status = nextStatus },
     end(chunk) { raw = String(chunk ?? ''); ended = true },
   }
-  await route.handler(req, res, { principal: { kind: principalKind } })
+  const peer = principalKind === null ? undefined : { principal: { kind: principalKind } }
+  await route.handler(req, res, peer)
   return { status, body: JSON.parse(raw) }
 }
 
@@ -157,12 +158,13 @@ test('installs the expected Host dependencies and routes', () => {
     '/api/pause-report/pause',
     '/api/pause-report/state',
   ])
+  for (const route of host.routes.values()) assert.equal(route.auth, 'required')
   for (const event of ['session/event', 'agent/status', 'agent/disposed', 'agent/inbox/discarded', 'session/disposed']) {
     assert.ok((host.listeners.get(event)?.length ?? 0) >= 1, `missing listener ${event}`)
   }
 })
 
-test('serves the loopback state and performs pause/report/continue through the routes', async () => {
+test('serves state and performs pause/report/continue through the routes', async () => {
   const host = makeHarness()
   const stateRoute = host.routes.get('/api/pause-report/state')
   const pauseRoute = host.routes.get('/api/pause-report/pause')
@@ -221,20 +223,62 @@ test('serves the loopback state and performs pause/report/continue through the r
   assert.equal(host.guards[0]({ agent: host.agent }), undefined)
 })
 
-test('rejects non-loopback, cross-site, wrong-method and malformed action requests', async () => {
+test('accepts remote owner requests admitted by DSH', async () => {
+  const host = makeHarness()
+  const stateRoute = host.routes.get('/api/pause-report/state')
+  const pauseRoute = host.routes.get('/api/pause-report/pause')
+  const continueRoute = host.routes.get('/api/pause-report/continue')
+  // DSH Connection checks Host, Origin and credentials before the route
+  // handler runs; these routes only reject non-owner Peers.
+  const remote = {
+    remoteAddress: '192.168.1.4',
+    host: 'dsh.example.test:3080',
+    origin: 'http://dsh.example.test:3080',
+  }
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    ...remote,
+  })).status, 200)
+  const paused = await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route' },
+    ...remote,
+  })
+  assert.equal(paused.status, 200)
+  assert.equal(paused.body.pause.phase, 'waiting-boundary')
+  assert.equal((await callRoute(continueRoute, {
+    url: '/api/pause-report/continue',
+    ...remote,
+  })).status, 405)
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    ...remote,
+    principalKind: 'guest',
+  })).status, 403)
+  assert.equal((await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+    ...remote,
+    principalKind: null,
+  })).status, 403)
+})
+
+test('rejects non-owner, wrong-method and malformed action requests', async () => {
   const host = makeHarness()
   const stateRoute = host.routes.get('/api/pause-report/state')
   const pauseRoute = host.routes.get('/api/pause-report/pause')
   assert.equal((await callRoute(stateRoute, {
     url: '/api/pause-report/state?sessionId=session-route',
-    remoteAddress: '192.168.1.4',
+    principalKind: 'guest',
   })).status, 403)
   assert.equal((await callRoute(stateRoute, {
     url: '/api/pause-report/state?sessionId=session-route',
-    origin: 'https://evil.example',
+    principalKind: null,
   })).status, 403)
-  assert.equal((await callRoute(stateRoute, {
-    url: '/api/pause-report/state?sessionId=session-route',
+  assert.equal((await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route' },
     principalKind: 'guest',
   })).status, 403)
   assert.equal((await callRoute(stateRoute, {

@@ -21,41 +21,6 @@ function isValidSessionId(value) {
     && !/[\u0000-\u001f\u007f]/.test(value)
 }
 
-function isLoopbackAddress(address) {
-  if (typeof address !== 'string') return false
-  let normalized = address.toLowerCase()
-  if (normalized.startsWith('::ffff:')) normalized = normalized.slice(7)
-  if (normalized === '::1') return true
-  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalized)
-  return match !== null && match.slice(1).every((part) => Number(part) <= 255)
-}
-
-function isLoopbackHostname(hostname) {
-  if (hostname === 'localhost') return true
-  return isLoopbackAddress(hostname.replace(/^\[|\]$/g, ''))
-}
-
-function isLoopbackRequest(req) {
-  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false
-  const host = req.headers?.host
-  if (typeof host !== 'string') return false
-  let hostUrl
-  try {
-    hostUrl = new URL(`http://${host}`)
-  } catch {
-    return false
-  }
-  if (!isLoopbackHostname(hostUrl.hostname.toLowerCase())) return false
-  if (req.headers['sec-fetch-site'] === 'cross-site') return false
-  const origin = req.headers.origin
-  if (origin === undefined) return true
-  try {
-    return new URL(origin).host === hostUrl.host
-  } catch {
-    return false
-  }
-}
-
 function isOwnerPeer(peer) {
   try {
     return peer?.principal?.kind === 'owner'
@@ -135,6 +100,11 @@ function stateResponse(service, sessionId) {
   return { ok: true, ...service.snapshot(sessionId) }
 }
 
+/**
+ * WebServer/Connection owns Host/Origin and credential admission (including
+ * DSH's remote-access configuration). These routes only enforce that the
+ * authenticated Peer is the owner.
+ */
 function createRoutes(ctx, service) {
   return [
     {
@@ -142,8 +112,8 @@ function createRoutes(ctx, service) {
       path: `${ROUTE_PREFIX}/state`,
       auth: 'required',
       handler: async (req, res, peer) => {
-        if (!isLoopbackRequest(req) || !isOwnerPeer(peer)) {
-          sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'only loopback same-origin requests are accepted' })
+        if (!isOwnerPeer(peer)) {
+          sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'owner access is required' })
           return
         }
         if (req.method !== 'GET') {
@@ -163,8 +133,8 @@ function createRoutes(ctx, service) {
       path: `${ROUTE_PREFIX}/pause`,
       auth: 'required',
       handler: async (req, res, peer) => {
-        if (!isLoopbackRequest(req) || !isOwnerPeer(peer)) {
-          sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'only loopback same-origin requests are accepted' })
+        if (!isOwnerPeer(peer)) {
+          sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'owner access is required' })
           return
         }
         if (req.method !== 'POST') {
@@ -192,8 +162,8 @@ function createRoutes(ctx, service) {
       path: `${ROUTE_PREFIX}/continue`,
       auth: 'required',
       handler: async (req, res, peer) => {
-        if (!isLoopbackRequest(req) || !isOwnerPeer(peer)) {
-          sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'only loopback same-origin requests are accepted' })
+        if (!isOwnerPeer(peer)) {
+          sendJson(res, 403, { ok: false, error: 'FORBIDDEN', message: 'owner access is required' })
           return
         }
         if (req.method !== 'POST') {
