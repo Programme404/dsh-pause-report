@@ -2,6 +2,10 @@
   "name": "dsh-pause-report",
   "version": "0.4.4",
   "description": "Pause a long-running session from a compact composer icon after its current step, ask the same session to report progress, then continue with optional new instructions; the icon becomes a continue control while paused and the composer dock stays clear.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Programme404/dsh-pause-report.git"
+  },
   "type": "module",
   "exports": {
     ".": "./index.js",
