@@ -424,7 +424,8 @@ function loadClient(fetch, document, MutationObserver) {
   return { components, registrations, react }
 }
 
-function createPauseReportFetch() {
+function createPauseReportFetch({ useOfficialButton = false } = {}) {
+  const officialButton = useOfficialButton === true
   let snapshot = {
     ok: true,
     supported: true,
@@ -435,6 +436,7 @@ function createPauseReportFetch() {
     canPause: true,
     canContinue: false,
     busy: false,
+    useOfficialButton: officialButton,
   }
   const posts = []
   const fetch = async (url, init) => {
@@ -459,6 +461,7 @@ function createPauseReportFetch() {
         canPause: false,
         canContinue: true,
         busy: false,
+        useOfficialButton: officialButton,
       }
       return { ok: true, status: 200, json: async () => snapshot }
     }
@@ -474,6 +477,7 @@ function createPauseReportFetch() {
         canPause: true,
         canContinue: false,
         busy: false,
+        useOfficialButton: officialButton,
       }
       return { ok: true, status: 200, json: async () => snapshot }
     }
@@ -628,4 +632,50 @@ test('falls back to the official slot button when the native composer DOM cannot
   await new Promise((resolve) => setTimeout(resolve, 120))
   assert.equal(document.querySelector('[data-pause-report-toggle]'), null)
   assert.equal(renderer.result?.type, 'button')
+})
+
+test('uses the official slot button from the start when configured', async (t) => {
+  const document = createDocument()
+  const composer = createComposer(document)
+  const mutations = createMutationObserver()
+  const { fetch, posts } = createPauseReportFetch({ useOfficialButton: true })
+  const { components, react } = loadClient(fetch, document, mutations.MutationObserver)
+  const Toggle = components.get('pause-report-toggle')
+  assert.ok(Toggle)
+  let draft = ''
+  const renderer = react.createRenderer(Toggle, {
+    sessionId: 'session-test',
+    useSession: (selector) => selector({ running: true }),
+    useInput: (selector) => selector({ draft }),
+    inputActions: { setDraft(value) { draft = value } },
+  })
+  t.after(() => renderer.unmount())
+
+  await waitFor(
+    renderer,
+    () => renderer.result?.type === 'button',
+    'configured official button',
+  )
+  assert.equal(renderer.result.props['data-pause-report-official'], '')
+  assert.equal(renderer.result.props['data-pause-report-fallback'], undefined)
+  assert.equal(renderer.result.props['aria-label'], '本步后暂停')
+  assert.equal(renderer.result.props.disabled, false)
+
+  // A valid native anchor exists, but configured-official mode must never use
+  // it. Wait past the DOM injection window to catch an unwanted insertion.
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  assert.equal(document.querySelector('[data-pause-report-toggle]'), null)
+  assert.equal(renderer.result?.type, 'button')
+  assert.equal(renderer.result.props['data-pause-report-official'], '')
+
+  renderer.result.props.onClick()
+  await waitFor(renderer, () => posts.length === 1, 'configured official pause action')
+  assert.deepEqual(posts[0], { action: 'pause', body: { sessionId: 'session-test' } })
+  await waitFor(
+    renderer,
+    () => renderer.result?.type === 'button'
+      && renderer.result.props['data-mode'] === 'continue'
+      && renderer.result.props['aria-label'] === '继续任务',
+    'configured official continue mode',
+  )
 })

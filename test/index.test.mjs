@@ -36,7 +36,7 @@ function makeAgent() {
   }
 }
 
-function makeHarness() {
+function makeHarness(config = {}) {
   const agent = makeAgent()
   const prompts = []
   let goal = {
@@ -101,7 +101,7 @@ function makeHarness() {
     },
     logger: { warn() {} },
   }
-  apply(ctx)
+  apply(ctx, config)
   return {
     agent,
     ctx,
@@ -164,6 +164,25 @@ test('installs the expected Host dependencies and routes', () => {
   }
 })
 
+test('exposes the configured official button flag through state and action responses', async () => {
+  const host = makeHarness({ useOfficialButton: true })
+  const stateRoute = host.routes.get('/api/pause-report/state')
+  const pauseRoute = host.routes.get('/api/pause-report/pause')
+  const state = await callRoute(stateRoute, {
+    url: '/api/pause-report/state?sessionId=session-route',
+  })
+  assert.equal(state.status, 200)
+  assert.equal(state.body.useOfficialButton, true)
+
+  const paused = await callRoute(pauseRoute, {
+    method: 'POST',
+    url: '/api/pause-report/pause',
+    body: { sessionId: 'session-route' },
+  })
+  assert.equal(paused.status, 200)
+  assert.equal(paused.body.useOfficialButton, true)
+})
+
 test('serves state and performs pause/report/continue through the routes', async () => {
   const host = makeHarness()
   const stateRoute = host.routes.get('/api/pause-report/state')
@@ -175,6 +194,7 @@ test('serves state and performs pause/report/continue through the routes', async
   assert.equal(response.body.supported, true)
   assert.equal(response.body.canPause, true)
   assert.equal(response.body.running, true)
+  assert.equal(response.body.useOfficialButton, false)
 
   response = await callRoute(pauseRoute, {
     method: 'POST',

@@ -96,8 +96,8 @@ function sendFailure(ctx, res, error) {
   })
 }
 
-function stateResponse(service, sessionId) {
-  return { ok: true, ...service.snapshot(sessionId) }
+function stateResponse(service, sessionId, useOfficialButton) {
+  return { ok: true, ...service.snapshot(sessionId), useOfficialButton }
 }
 
 /**
@@ -105,7 +105,8 @@ function stateResponse(service, sessionId) {
  * DSH's remote-access configuration). These routes only enforce that the
  * authenticated Peer is the owner.
  */
-function createRoutes(ctx, service) {
+function createRoutes(ctx, service, options = {}) {
+  const useOfficialButton = options.useOfficialButton === true
   return [
     {
       kind: 'exact',
@@ -122,7 +123,7 @@ function createRoutes(ctx, service) {
         }
         try {
           const sessionId = requestSessionId(req.url)
-          sendJson(res, 200, stateResponse(service, sessionId))
+          sendJson(res, 200, stateResponse(service, sessionId, useOfficialButton))
         } catch (error) {
           sendFailure(ctx, res, error)
         }
@@ -151,7 +152,7 @@ function createRoutes(ctx, service) {
             throw new RequestError(400, 'INVALID_MODE', 'mode must be "soft" when provided')
           }
           const state = await service.requestPause(body.sessionId)
-          sendJson(res, 200, { ok: true, ...state })
+          sendJson(res, 200, { ok: true, ...state, useOfficialButton })
         } catch (error) {
           sendFailure(ctx, res, error)
         }
@@ -179,7 +180,7 @@ function createRoutes(ctx, service) {
             throw new RequestError(400, 'INVALID_INSTRUCTION', 'instruction must be a string')
           }
           const state = await service.continueTask(body.sessionId, body.instruction ?? '')
-          sendJson(res, 200, { ok: true, ...state })
+          sendJson(res, 200, { ok: true, ...state, useOfficialButton })
         } catch (error) {
           sendFailure(ctx, res, error)
         }
@@ -189,6 +190,7 @@ function createRoutes(ctx, service) {
 }
 
 export function apply(ctx, config = {}) {
+  const useOfficialButton = config.useOfficialButton === true
   const service = createPauseReportService(ctx, {
     reportPrompt: config.reportPrompt,
     continuePrompt: config.continuePrompt,
@@ -235,7 +237,7 @@ export function apply(ctx, config = {}) {
     'pause-report: report turn is tool-free',
   )
   ctx.effect(() => {
-    const disposers = createRoutes(ctx, service)
+    const disposers = createRoutes(ctx, service, { useOfficialButton })
       .map((route) => ctx.webServer.register(route))
     return () => {
       for (const dispose of disposers.splice(0)) dispose()

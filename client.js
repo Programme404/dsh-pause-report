@@ -6,7 +6,8 @@
  * The control sits immediately before the native send/stop button and uses the
  * same compact ghost-button proportions as the microphone control.
  * If that native composer structure cannot be targeted, the control falls back
- * to rendering through the official conversation.input.right slot.
+ * to rendering through the official conversation.input.right slot. The plugin
+ * configuration can also force that official slot implementation.
  */
 ;(function () {
   const loader = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined
@@ -56,6 +57,7 @@
       const BUSY_PHASES = new Set(['waiting-boundary', 'pausing', 'reporting', 'continuing'])
       const TOGGLE_ATTRIBUTE = 'data-pause-report-toggle'
       const FALLBACK_ATTRIBUTE = 'data-pause-report-fallback'
+      const OFFICIAL_ATTRIBUTE = 'data-pause-report-official'
       const SVG_NS = 'http://www.w3.org/2000/svg'
       const INJECTION_FALLBACK_DELAY_MS = 800
 
@@ -255,6 +257,8 @@
         const actionInFlight = useRef(false)
         const draftRef = useRef(inputDraft)
         draftRef.current = inputDraft
+        const snapshotReady = snapshot !== null
+        const useOfficialButton = snapshot?.useOfficialButton === true
 
         useEffect(() => {
           if (!sessionId) {
@@ -289,8 +293,9 @@
         }, [sessionId, sessionRunning, refresh])
 
         useEffect(() => {
-          if (!sessionId) return undefined
-          // Once the official slot fallback is active, keep it for this mount.
+          if (!sessionId || !snapshotReady) return undefined
+          if (useOfficialButton) return undefined
+          // Once the automatic slot fallback is active, keep it for this mount.
           if (slotFallback) return undefined
           if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
             setSlotFallback(true)
@@ -402,7 +407,7 @@
             if (button.parentNode) button.remove()
             if (buttonRef.current === button) buttonRef.current = null
           }
-        }, [sessionId, slotFallback])
+        }, [sessionId, snapshotReady, useOfficialButton, slotFallback])
 
         const pause = snapshot?.pause ?? null
         const goal = snapshot?.goal ?? null
@@ -416,6 +421,7 @@
         const visible = snapshot !== null
           && snapshot.supported !== false
           && (canPause || canContinue || busyPhase || pauseActive || manualPaused)
+        const slotButton = slotFallback || useOfficialButton
         const actionPending = action !== null
         const disabled = actionPending || (mode === 'pause' ? !canPause : !canContinue)
         const running = snapshot?.running === true
@@ -510,13 +516,14 @@
           else void runPause()
         }
 
-        if (!slotFallback || !sessionId || !visible) return null
+        if (!slotButton || !sessionId || !visible) return null
 
         return h('button', {
           type: 'button',
           className: 'dsh-pause-report-toggle',
           [TOGGLE_ATTRIBUTE]: '',
-          [FALLBACK_ATTRIBUTE]: '',
+          [FALLBACK_ATTRIBUTE]: slotFallback ? '' : undefined,
+          [OFFICIAL_ATTRIBUTE]: useOfficialButton ? '' : undefined,
           disabled,
           'aria-label': label,
           title,
@@ -562,7 +569,8 @@
         // Registering in the input row ties the lifecycle and session props to
         // the composer. The controller prefers injecting the toggle next to the
         // native submit button and renders this slot cell only when that DOM
-        // shape cannot be found (the official fallback).
+        // shape cannot be found or when the plugin configuration selects the
+        // official implementation.
         ctx.effect(
           () => slots.inject('conversation.input.right', () => slots.register({
             name: 'conversation.input.right',
