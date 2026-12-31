@@ -306,6 +306,7 @@ function createReactHarness() {
     let mounted = true
     let scheduled = false
     let error = null
+    let result = null
 
     const renderer = {
       hooks,
@@ -313,6 +314,7 @@ function createReactHarness() {
       set cursor(value) { cursor = value },
       get pending() { return pending },
       get error() { return error },
+      get result() { return result },
       schedule,
       unmount,
     }
@@ -323,7 +325,7 @@ function createReactHarness() {
       pending = []
       current = renderer
       try {
-        Component(props)
+        result = Component(props)
       } catch (failure) {
         error = failure
         throw failure
@@ -422,13 +424,7 @@ function loadClient(fetch, document, MutationObserver) {
   return { components, registrations, react }
 }
 
-test('adds a pause/continue icon before the native send button and hides the dock controls', async (t) => {
-  const document = createDocument()
-  const composer = createComposer(document)
-  const mutations = createMutationObserver()
-  let draft = ''
-  const setDraftCalls = []
-  const posts = []
+function createPauseReportFetch() {
   let snapshot = {
     ok: true,
     supported: true,
@@ -440,6 +436,7 @@ test('adds a pause/continue icon before the native send button and hides the doc
     canContinue: false,
     busy: false,
   }
+  const posts = []
   const fetch = async (url, init) => {
     if (url.startsWith('api/pause-report/state')) {
       return { ok: true, status: 200, json: async () => snapshot }
@@ -482,6 +479,16 @@ test('adds a pause/continue icon before the native send button and hides the doc
     }
     throw new Error(`unexpected fetch: ${url}`)
   }
+  return { fetch, posts }
+}
+
+test('adds a pause/continue icon before the native send button and hides the dock controls', async (t) => {
+  const document = createDocument()
+  const composer = createComposer(document)
+  const mutations = createMutationObserver()
+  let draft = ''
+  const setDraftCalls = []
+  const { fetch, posts } = createPauseReportFetch()
 
   const { components, registrations, react } = loadClient(fetch, document, mutations.MutationObserver)
   assert.equal(registrations.some((entry) => entry.options.name === 'conversation.composer.dock'), false)
@@ -512,6 +519,7 @@ test('adds a pause/continue icon before the native send button and hides the doc
       && button().getAttribute('data-mode') === 'pause',
     'pause toggle',
   )
+  assert.equal(renderer.result, null)
   const toggle = button()
   assert.equal(toggle.parentNode, composer.trailing)
   assert.equal(toggle.nextElementSibling, composer.primary)
@@ -564,4 +572,60 @@ test('adds a pause/continue icon before the native send button and hides the doc
 
   renderer.unmount()
   assert.equal(document.querySelector('[data-pause-report-toggle]'), null)
+})
+
+test('falls back to the official slot button when the native composer DOM cannot be targeted', async (t) => {
+  const document = createDocument()
+  const composer = createComposer(document)
+  composer.primary.remove()
+  const mutations = createMutationObserver()
+  const { fetch, posts } = createPauseReportFetch()
+  const { components, react } = loadClient(fetch, document, mutations.MutationObserver)
+  const Toggle = components.get('pause-report-toggle')
+  assert.ok(Toggle)
+  let draft = ''
+  const renderer = react.createRenderer(Toggle, {
+    sessionId: 'session-test',
+    useSession: (selector) => selector({ running: true }),
+    useInput: (selector) => selector({ draft }),
+    inputActions: { setDraft(value) { draft = value } },
+  })
+  t.after(() => renderer.unmount())
+
+  await waitFor(
+    renderer,
+    () => renderer.result?.type === 'button',
+    'slot fallback button',
+    3000,
+  )
+  const fallback = renderer.result
+  assert.equal(document.querySelector('[data-pause-report-toggle]'), null)
+  assert.equal(fallback.props.className, 'dsh-pause-report-toggle')
+  assert.equal(fallback.props['data-pause-report-toggle'], '')
+  assert.equal(fallback.props['data-pause-report-fallback'], '')
+  assert.equal(fallback.props['aria-label'], '本步后暂停')
+  assert.equal(fallback.props['data-mode'], 'pause')
+  assert.equal(fallback.props.disabled, false)
+  assert.equal(fallback.props.children.type, 'svg')
+  assert.equal(typeof fallback.props.onMouseDown, 'function')
+  assert.equal(typeof fallback.props.onClick, 'function')
+
+  fallback.props.onClick()
+  await waitFor(renderer, () => posts.length === 1, 'fallback pause action')
+  assert.deepEqual(posts[0], { action: 'pause', body: { sessionId: 'session-test' } })
+  await waitFor(
+    renderer,
+    () => renderer.result?.type === 'button'
+      && renderer.result.props['data-mode'] === 'continue'
+      && renderer.result.props['aria-label'] === '继续任务',
+    'fallback continue mode',
+  )
+
+  // Once the slot fallback is active this mount keeps it; restoring the native
+  // button must not leave two controls in the composer.
+  composer.trailing.appendChild(composer.primary)
+  mutations.trigger()
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  assert.equal(document.querySelector('[data-pause-report-toggle]'), null)
+  assert.equal(renderer.result?.type, 'button')
 })

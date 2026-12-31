@@ -47,7 +47,7 @@
 - 暂停针对目标 Session 的 Agent 轮次和 Goal 自动续行；已经派生的子代理、后台任务或外部进程不会因此自动停止。需要时请另行停止它们。
 - 界面通过只读状态轮询获知进度；暂停和继续动作走 `POST` 路由。路由由 DSH WebServer 要求已认证的 owner Peer；Host/Origin 与登录凭据沿用 DSH Connection 的统一检查，因此 DSH 配置了远程访问地址后，远程 owner 浏览器也可以使用。子代理不能操作。
 - 需要当前 profile 具备 `goals`、`sessionController`、`tools` 和 `webServer` 服务（桌面/Web 配置默认具备）。
-- 暂停/继续按钮依附于原生输入栏 DOM 结构（`data-composer-card`、卡片末行的右侧工具组及其原生发送/停止按钮）；DSH 若改动这套结构需要同步调整，React 重建节点后会由观察器把按钮补回同样位置。
+- 暂停/继续按钮默认依附于原生输入栏 DOM 结构（`data-composer-card`、卡片末行的右侧工具组及其原生发送/停止按钮）；DSH 若改动这套结构需要同步调整，React 重建节点后会由观察器把按钮补回同样位置。若约 0.8 秒内仍找不到所需结构或原生按钮锚点，按钮会自动回退到官方 `conversation.input.right` 槽位渲染；回退在当前挂载期间保持，不会同时显示两个按钮，刷新或重新挂载后会再次优先尝试内部 DOM 注入。
 
 ## 与其他插件配合
 
@@ -76,7 +76,7 @@
 
 - `index.js`：Host 入口，注入 agent/goal/sessionController/tools/webServer 服务，注册事件监听、汇报轮工具守卫、HTTP 动作路由和可选的 `pauseReport` 服务。
 - `lib/service.js`：暂停/汇报/继续状态机，`step/end` 后的暂停协调、Goal 暂停与恢复、取消与空闲等待、同会话提示词注入，以及暂停阶段查询和继续指令解析。
-- `client.js`：在原生输入框发送/停止按钮左侧维护一个与语音输入同款的暂停/继续图标按钮；不向停靠区渲染按钮或状态文字。继续时读取并清空 DSH 主输入框的草稿。
+- `client.js`：优先把暂停/继续图标按钮注入原生输入框发送/停止按钮左侧（与语音输入同款）；原生 DOM 结构不匹配时回退到官方 `conversation.input.right` 槽位渲染同一按钮。不向停靠区渲染按钮或状态文字。继续时读取并清空 DSH 主输入框的草稿。
 - `locale/*.json`：插件管理页的中英文元数据。
 
 ## 验证

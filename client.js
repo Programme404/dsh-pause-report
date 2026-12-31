@@ -5,6 +5,8 @@
  *   - after pausing, continue the task with the composer draft as optional instructions
  * The control sits immediately before the native send/stop button and uses the
  * same compact ghost-button proportions as the microphone control.
+ * If that native composer structure cannot be targeted, the control falls back
+ * to rendering through the official conversation.input.right slot.
  */
 ;(function () {
   const loader = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined
@@ -15,6 +17,7 @@
     factory(require) {
       const React = require('react')
       const { useEffect, useRef, useState } = React
+      const h = React.createElement
 
       const NS = 'dsh-pause-report'
 
@@ -52,7 +55,9 @@
 
       const BUSY_PHASES = new Set(['waiting-boundary', 'pausing', 'reporting', 'continuing'])
       const TOGGLE_ATTRIBUTE = 'data-pause-report-toggle'
+      const FALLBACK_ATTRIBUTE = 'data-pause-report-fallback'
       const SVG_NS = 'http://www.w3.org/2000/svg'
+      const INJECTION_FALLBACK_DELAY_MS = 800
 
       let translate
 
@@ -173,6 +178,28 @@
         }
       }
 
+      function iconParts(mode) {
+        const parts = [
+          ['circle', { cx: 8, cy: 8, r: 6.5, vectorEffect: 'non-scaling-stroke' }],
+        ]
+        if (mode === 'pause') {
+          parts.push(
+            ['path', { d: 'M6.5 5V11', vectorEffect: 'non-scaling-stroke' }],
+            ['path', { d: 'M9.5 5V11', vectorEffect: 'non-scaling-stroke' }],
+          )
+        } else {
+          parts.push(['path', {
+            d: 'M10.3329 7.91346C10.3996 7.95195 10.3996 8.04818 10.3329 8.08667L6.78304 10.1362C6.71638 10.1747 6.63304 10.1266 6.63304 10.0496L6.63304 5.95055C6.63304 5.87357 6.71638 5.82546 6.78304 5.86395L10.3329 7.91346Z',
+            vectorEffect: 'non-scaling-stroke',
+          }])
+        }
+        return parts
+      }
+
+      function domAttributeName(name) {
+        return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+      }
+
       /** Same 16-unit artwork box and regular 1px stroke as the native mic icon. */
       function createIcon(mode) {
         const svg = document.createElementNS(SVG_NS, 'svg')
@@ -183,27 +210,26 @@
         svg.setAttribute('stroke', 'currentColor')
         svg.setAttribute('stroke-width', '1')
         svg.setAttribute('aria-hidden', 'true')
-        const shape = (tag, attributes) => {
+        for (const [tag, attributes] of iconParts(mode)) {
           const element = document.createElementNS(SVG_NS, tag)
-          for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
+          for (const [name, value] of Object.entries(attributes)) {
+            element.setAttribute(domAttributeName(name), value)
+          }
           svg.appendChild(element)
         }
-        shape('circle', {
-          cx: '8',
-          cy: '8',
-          r: '6.5',
-          'vector-effect': 'non-scaling-stroke',
-        })
-        if (mode === 'pause') {
-          shape('path', { d: 'M6.5 5V11', 'vector-effect': 'non-scaling-stroke' })
-          shape('path', { d: 'M9.5 5V11', 'vector-effect': 'non-scaling-stroke' })
-        } else {
-          shape('path', {
-            d: 'M10.3329 7.91346C10.3996 7.95195 10.3996 8.04818 10.3329 8.08667L6.78304 10.1362C6.71638 10.1747 6.63304 10.1266 6.63304 10.0496L6.63304 5.95055C6.63304 5.87357 6.71638 5.82546 6.78304 5.86395L10.3329 7.91346Z',
-            'vector-effect': 'non-scaling-stroke',
-          })
-        }
         return svg
+      }
+
+      function createIconElement(mode) {
+        return h('svg', {
+          width: 18,
+          height: 18,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1,
+          'aria-hidden': true,
+        }, ...iconParts(mode).map(([tag, attributes], index) => h(tag, { key: index, ...attributes })))
       }
 
       function findComposerCard(sessionId) {
@@ -222,6 +248,7 @@
         const [refresh, setRefresh] = useState(0)
         const [action, setAction] = useState(null)
         const [actionError, setActionError] = useState('')
+        const [slotFallback, setSlotFallback] = useState(false)
         const requestSeq = useRef(0)
         const buttonRef = useRef(null)
         const clickRef = useRef(null)
@@ -262,7 +289,11 @@
         }, [sessionId, sessionRunning, refresh])
 
         useEffect(() => {
-          if (!sessionId || typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+          if (!sessionId) return undefined
+          // Once the official slot fallback is active, keep it for this mount.
+          if (slotFallback) return undefined
+          if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+            setSlotFallback(true)
             return undefined
           }
           const button = document.createElement('button')
@@ -282,40 +313,96 @@
           // child is the trailing group holding the input slots, the voice
           // activity, and the native send/stop buttons. Keeping this button
           // as a direct child immediately before those buttons preserves the
-          // native layout gap and leaves the voice input untouched.
+          // native layout gap and leaves the voice input untouched. This is a
+          // best-effort placement: if that composer shape changes, the official
+          // slot fallback below takes over.
           const ensurePlaced = () => {
             const card = findComposerCard(sessionId)
             const row = card?.lastElementChild ?? null
             const trailing = row?.lastElementChild ?? null
             if (!trailing) {
               if (button.parentNode) button.remove()
-              return
+              return false
             }
             const anchor = Array.from(trailing.children)
               .find((child) => child.tagName === 'BUTTON' && child !== button) ?? null
+            if (!anchor) {
+              if (button.parentNode) button.remove()
+              return false
+            }
             if (button.parentNode !== trailing || button.nextElementSibling !== anchor) {
               trailing.insertBefore(button, anchor)
             }
+            return true
           }
 
           let pending
+          let fallbackTimer
+          let fallbackActive = false
+          let disposed = false
+          let observer
+
+          const stopWatching = () => {
+            if (observer) observer.disconnect()
+            if (pending !== undefined) {
+              clearTimeout(pending)
+              pending = undefined
+            }
+            if (fallbackTimer !== undefined) {
+              clearTimeout(fallbackTimer)
+              fallbackTimer = undefined
+            }
+          }
+
+          const enterFallback = () => {
+            if (disposed || fallbackActive) return
+            fallbackActive = true
+            if (button.parentNode) button.remove()
+            if (buttonRef.current === button) buttonRef.current = null
+            stopWatching()
+            setSlotFallback(true)
+          }
+
+          const updatePlacement = () => {
+            if (fallbackActive) return
+            let placed = false
+            try {
+              placed = ensurePlaced()
+            } catch {
+              if (button.parentNode) button.remove()
+            }
+            if (placed) {
+              if (fallbackTimer !== undefined) {
+                clearTimeout(fallbackTimer)
+                fallbackTimer = undefined
+              }
+              return
+            }
+            if (fallbackTimer === undefined) {
+              fallbackTimer = setTimeout(() => {
+                fallbackTimer = undefined
+                enterFallback()
+              }, INJECTION_FALLBACK_DELAY_MS)
+            }
+          }
+
           const schedule = () => {
-            if (pending !== undefined) return
+            if (pending !== undefined || fallbackActive) return
             pending = setTimeout(() => {
               pending = undefined
-              ensurePlaced()
+              updatePlacement()
             }, 80)
           }
-          ensurePlaced()
-          const observer = new MutationObserver(schedule)
+          observer = new MutationObserver(schedule)
           if (document.body) observer.observe(document.body, { childList: true, subtree: true })
+          updatePlacement()
           return () => {
-            observer.disconnect()
-            if (pending !== undefined) clearTimeout(pending)
+            disposed = true
+            stopWatching()
             if (button.parentNode) button.remove()
             if (buttonRef.current === button) buttonRef.current = null
           }
-        }, [sessionId])
+        }, [sessionId, slotFallback])
 
         const pause = snapshot?.pause ?? null
         const goal = snapshot?.goal ?? null
@@ -423,7 +510,25 @@
           else void runPause()
         }
 
-        return null
+        if (!slotFallback || !sessionId || !visible) return null
+
+        return h('button', {
+          type: 'button',
+          className: 'dsh-pause-report-toggle',
+          [TOGGLE_ATTRIBUTE]: '',
+          [FALLBACK_ATTRIBUTE]: '',
+          disabled,
+          'aria-label': label,
+          title,
+          'data-tone': tone === 'error' ? 'error' : undefined,
+          'data-mode': mode,
+          onMouseDown: (event) => {
+            if (event.cancelable) event.preventDefault()
+          },
+          onClick: () => {
+            if (typeof clickRef.current === 'function') clickRef.current()
+          },
+        }, createIconElement(mode))
       }
 
       function apply(ctx) {
@@ -454,9 +559,10 @@
         }, 'pause-report: locale')
 
         ctx.effect(() => injectStyles(), 'pause-report: styles')
-        // The floating controller renders no slot content itself: it attaches
-        // the compact toggle to the native composer toolbar. Registering it in
-        // the input row ties its lifecycle and session props to that composer.
+        // Registering in the input row ties the lifecycle and session props to
+        // the composer. The controller prefers injecting the toggle next to the
+        // native submit button and renders this slot cell only when that DOM
+        // shape cannot be found (the official fallback).
         ctx.effect(
           () => slots.inject('conversation.input.right', () => slots.register({
             name: 'conversation.input.right',
